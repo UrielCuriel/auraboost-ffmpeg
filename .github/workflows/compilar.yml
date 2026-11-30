@@ -1,0 +1,99 @@
+# Compila ffmpeg y ffprobe para las cuatro plataformas y publica los paquetes con su suma en una
+# versión (release). Solo corre a mano (workflow_dispatch) o al subir una etiqueta de versión: nunca
+# con cada envío ni con cada pull request (los minutos de CI se pagan).
+name: Compilar
+
+on:
+  workflow_dispatch:
+    inputs:
+      publicar:
+        description: "Publicar los paquetes en una versión (además de dejarlos como artefactos)"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - plataforma: linux-x64
+            maquina: ubuntu-22.04
+          - plataforma: darwin-arm64
+            maquina: macos-14
+          - plataforma: darwin-x64
+            maquina: macos-13
+    runs-on: ${{ matrix.maquina }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Herramientas
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config xz-utils git curl; else brew install pkg-config gnu-tar xz; fi
+      - name: Compilar
+        run: scripts/compilar.sh ${{ matrix.plataforma }}
+      - name: Comprobar
+        run: scripts/comprobar.sh dist/auraboost-ffmpeg-*-${{ matrix.plataforma }}/bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.plataforma }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+      # Las fuentes exactas, una vez (las mismas para todas las plataformas).
+      - if: matrix.plataforma == 'linux-x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuentes
+          path: dist/fuentes/*
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            make git curl tar xz zip pkgconf diffutils
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm mingw-w64-x86_64-cmake
+      - name: Compilar
+        run: scripts/compilar.sh win32-x64
+      - name: Comprobar
+        run: scripts/comprobar.sh dist/auraboost-ffmpeg-*-win32-x64/bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win32-x64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+
+  publicar:
+    needs: [unix, windows]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publicar
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: paquetes
+          merge-multiple: true
+      - name: Versión con los paquetes y sus sumas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source versiones.env
+          ETIQUETA="${GITHUB_REF_NAME}"
+          case "$ETIQUETA" in v*) ;; *) ETIQUETA="v$VERSION_PAQUETE" ;; esac
+          (cd paquetes && cat *.sha256 > SHA256SUMS)
+          gh release view "$ETIQUETA" >/dev/null 2>&1 || gh release create "$ETIQUETA" --title "AuraBoost FFmpeg $VERSION_PAQUETE" --notes-file README.md
+          gh release upload "$ETIQUETA" paquetes/* --clobber
