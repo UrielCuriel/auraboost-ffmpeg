@@ -1,4 +1,4 @@
-# Compila ffmpeg y ffprobe para las cuatro plataformas y publica los paquetes con su suma en una
+# Compila ffmpeg y ffprobe para Windows (la única plataforma de AuraBoost Clips) y publica el paquete con su suma en una
 # versión (release). Solo corre a mano (workflow_dispatch) o al subir una etiqueta de versión: nunca
 # con cada envío ni con cada pull request (los minutos de CI se pagan).
 name: Compilar
@@ -18,40 +18,6 @@ permissions:
   contents: write
 
 jobs:
-  unix:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - plataforma: linux-x64
-            maquina: ubuntu-22.04
-          - plataforma: darwin-arm64
-            maquina: macos-latest
-          - plataforma: darwin-x64
-            maquina: macos-15-intel
-    runs-on: ${{ matrix.maquina }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Herramientas
-        run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config xz-utils git curl; else brew install pkg-config gnu-tar xz; fi
-      - name: Compilar
-        run: scripts/compilar.sh ${{ matrix.plataforma }}
-      - name: Comprobar
-        run: scripts/comprobar.sh dist/auraboost-ffmpeg-*-${{ matrix.plataforma }}/bin
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.plataforma }}
-          path: |
-            dist/*.tar.gz
-            dist/*.sha256
-      # Las fuentes exactas, una vez (las mismas para todas las plataformas).
-      - if: matrix.plataforma == 'linux-x64'
-        uses: actions/upload-artifact@v4
-        with:
-          name: fuentes
-          path: dist/fuentes/*
-
   windows:
     runs-on: windows-2022
     defaults:
@@ -76,9 +42,14 @@ jobs:
           path: |
             dist/*.zip
             dist/*.sha256
+      # Las fuentes exactas con que se compiló, para publicarlas junto al binario.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuentes
+          path: dist/fuentes/*
 
   publicar:
-    needs: [unix, windows]
+    needs: [windows]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.publicar
     runs-on: ubuntu-22.04
     steps:
