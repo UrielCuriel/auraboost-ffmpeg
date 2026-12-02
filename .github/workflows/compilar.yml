@@ -26,9 +26,9 @@ jobs:
           - plataforma: linux-x64
             maquina: ubuntu-22.04
           - plataforma: darwin-arm64
-            maquina: macos-14
+            maquina: macos-latest
           - plataforma: darwin-x64
-            maquina: macos-13
+            maquina: macos-15-intel
     runs-on: ${{ matrix.maquina }}
     steps:
       - uses: actions/checkout@v4
